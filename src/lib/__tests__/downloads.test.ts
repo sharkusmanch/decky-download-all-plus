@@ -134,6 +134,52 @@ describe("verifyQueued", () => {
   });
 });
 
+import { findUnlistedCandidates, synthesizeUnlisted, type AppOverviewLike } from "../downloads";
+
+const ov = (appid: number, display_status: number, over: Partial<{ clientid: string; installed: boolean }> = {}): AppOverviewLike =>
+  ({ appid, per_client_data: [{ clientid: "0", installed: true, display_status, ...over }] });
+
+describe("findUnlistedCandidates", () => {
+  it("picks installed local apps with an update-queued or update-required status", () => {
+    const r = findUnlistedCandidates([ov(1, 19), ov(2, 20), ov(3, 11), ov(4, 35)], new Set());
+    expect(r).toEqual([{ appid: 1, displayStatus: 19 }, { appid: 2, displayStatus: 20 }]);
+  });
+  it("skips apps already in the download list", () => {
+    expect(findUnlistedCandidates([ov(1, 19)], new Set([1]))).toEqual([]);
+  });
+  it("skips other machines' data and uninstalled apps", () => {
+    expect(findUnlistedCandidates([ov(1, 19, { clientid: "777" }), ov(2, 19, { installed: false })], new Set())).toEqual([]);
+    expect(findUnlistedCandidates([{ appid: 3 }, null as any], new Set())).toEqual([]);
+  });
+});
+
+describe("synthesizeUnlisted", () => {
+  it("uses manifest bytes and schedule", () => {
+    const [d] = synthesizeUnlisted([{ appid: 1, displayStatus: 19 }], [{ appid: 1, bytes: 500, scheduled: 1797596678 }]);
+    expect(d).toMatchObject({ appid: 1, queue_index: -1, deferred_time: 1797596678, unlisted: true, size_unknown: false });
+    expect(getTotalBytes(d)).toBe(500);
+    expect(hasPendingUpdate(d)).toBe(true);
+  });
+  it("without manifest info: size unknown; queued status still counts as scheduled", () => {
+    const [q, r] = synthesizeUnlisted([{ appid: 1, displayStatus: 19 }, { appid: 2, displayStatus: 20 }], []);
+    expect(q).toMatchObject({ deferred_time: 1, size_unknown: true });
+    expect(r).toMatchObject({ deferred_time: 0, size_unknown: true });
+  });
+  it("feeds selection: unknown sizes sort last and are excluded by the size limit", () => {
+    const items = [
+      ...synthesizeUnlisted([{ appid: 1, displayStatus: 19 }], []),
+      ...synthesizeUnlisted([{ appid: 2, displayStatus: 19 }], [{ appid: 2, bytes: 10, scheduled: 5 }]),
+      sized(3, {}, 20),
+    ];
+    expect(selectItemsToQueue(items, settings({ mode: "all" })).map(d => d.appid)).toEqual([2, 3, 1]);
+    expect(selectItemsToQueue(items, settings({ mode: "size-limit", maxSizeMB: 5000 })).map(d => d.appid)).toEqual([2, 3]);
+  });
+  it("feeds verification: a candidate still unlisted after queueing counts as missing", () => {
+    const stillPending = synthesizeUnlisted([{ appid: 1, displayStatus: 19 }], []);
+    expect(verifyQueued([1], stillPending)).toEqual({ confirmed: [], missing: [1] });
+  });
+});
+
 describe("planQueueOps", () => {
   it("appends below the current max queue index; resumes head or first item", () => {
     const items = [sized(2, {}, 100), sized(3, {}, 200)];

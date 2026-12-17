@@ -13,6 +13,7 @@ Steam parks updates in a "scheduled" window; Download All+ starts them immediate
   1. **All** — every pending download, including unscheduled ones.
   2. **Scheduled** — only downloads Steam has scheduled for later.
   3. **Scheduled with Size Limit** — scheduled downloads up to a configurable max size.
+- **Finds updates Steam doesn't list**: also queues installed games whose update Steam shows as queued or required but has left out of its download list. Their sizes come from Steam's app manifests.
 - **Auto Queue (new)** — an opt-in background timer that re-runs the queue every N minutes (5–120, default 15) using your selected mode. Runs even with the Quick Access Menu closed, silently (no toasts); a status line shows when it last queued something.
 
 ## Install
@@ -32,6 +33,7 @@ ssh deck@<ip> "sudo rm -rf ~/homebrew/plugins/decky-download-all-plus && \
 ```bash
 pnpm install
 pnpm run test    # vitest — pure queue/format logic
+python -m pytest tests   # backend appmanifest reader
 pnpm run build   # → dist/index.js
 ```
 
