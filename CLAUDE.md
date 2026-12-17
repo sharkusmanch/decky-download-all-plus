@@ -10,7 +10,7 @@ Steam schedules updates for a later window; this plugin starts them immediately.
 
 ## Architecture
 
-Almost entirely **frontend** — the queue actions are `SteamClient` calls, which only exist in the browser context. The Python backend (`main.py`) is a trivial log bridge (`log_from_ui` callable) so the frontend can write to Decky's log.
+Mostly **frontend**, because the queue actions are `SteamClient` calls, which only exist in the browser context. The Python backend (`main.py`) is thin glue with two callables. `log_from_ui` lets the frontend write to Decky's log. `get_update_info` reads pending-update sizes from appmanifests, using `py_modules/download_all_core/manifests.py` (pure stdlib, pytest in `tests/`).
 
 The frontend is split three ways so the logic is testable and the timer can run in the background:
 
@@ -37,7 +37,8 @@ The frontend is split three ways so the logic is testable and the timer can run 
 
 ```bash
 pnpm install
-pnpm run test    # vitest (19 tests over downloads.ts)
+pnpm run test    # vitest (27 tests over downloads.ts)
+python -m pytest tests   # backend manifest reader
 pnpm run build   # → dist/index.js
 
 # Deploy (plugins dir is root-owned → stage then sudo)
@@ -47,7 +48,7 @@ ssh deck@<ip> "sudo rm -rf ~/homebrew/plugins/decky-download-all-plus && \
   sudo systemctl restart plugin_loader"
 ```
 
-Decky also runs on the dev Windows desktop (`~\homebrew`, plugin folder `decky-download-all`). Deploy there: copy `plugin.json package.json main.py dist\*` into the folder, then kill and relaunch `~\homebrew\services\PluginLoader_noconsole.exe`.
+Decky also runs on the dev Windows desktop (`~\homebrew`, plugin folder `decky-download-all`). Deploy there: copy `plugin.json package.json main.py dist\* py_modules\` into the folder, then kill and relaunch `~\homebrew\services\PluginLoader_noconsole.exe`.
 
 ## Debugging against live Steam
 
@@ -61,6 +62,7 @@ Steam's CEF debugger listens on `localhost:8080` whenever Decky is running. The 
 
 ## Gotchas
 
+- **Steam can leave pending updates out of the download list entirely.** Seen on the Windows client after its 2026-12-16 update: three installed games had manifest `StateFlags` 6 and a `ScheduledAutoUpdate`, but the local (`"0"`) wrapper of `RegisterForDownloadItems` was `[]`. The plugin logged `nothing to queue` for hours. `QueueAppUpdate(appid, "0")` still works on such apps. The controller therefore also scans `appStore.m_mapApps` for local `per_client_data.display_status` 19 (`UpdateQueued`, i.e. scheduled) or 20 (`UpdateRequired`) that are absent from the list (`findUnlistedCandidates`). It synthesizes download items for them (`synthesizeUnlisted`) with size and schedule from the backend's appmanifest read. Without manifest info, size is unknown: such items sort last and the size-limit mode skips them. Verification counts an unlisted appid that is still pending as missing, not confirmed.
 - `SteamClient.Downloads` method signatures differ by SteamOS version (the trailing `"0"` client-id arg) and are untyped — always branch on the detected `format` and cast to `any`. Desktop Windows Steam also uses the 3.8 format, and its own UI passes the string `"0"` for the local client.
 - **Queue calls are fire-and-forget and can silently no-op** — `QueueAppUpdate` returns `undefined` and never errors, even when it does nothing. Never claim success from having issued the calls; `lastRun` is only set after `verifyQueued` confirms `queue_index` moved against a fresh snapshot.
 - **Phantom items**: an item can sit in the local download list with every `update_type_info` entry inactive (e.g. game installed only on another machine, or a half-created install request). `QueueAppUpdate` no-ops on those forever — `hasPendingUpdate` filters them out of selection. A half-created *install* can only be unstuck via `SteamClient.Installs.OpenInstallWizard([appid])` + `ContinueInstall()`, which is deliberately NOT something the plugin does (it pops UI and installs to disk).
